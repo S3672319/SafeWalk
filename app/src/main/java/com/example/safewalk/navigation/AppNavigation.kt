@@ -8,26 +8,12 @@ import com.example.safewalk.screens.ActiveWalkScreen
 import com.example.safewalk.screens.ContactsScreen
 import com.example.safewalk.screens.HistorySettingsScreen
 import com.example.safewalk.screens.HomeScreen
-import com.example.safewalk.screens.SplashScreen
 
 @Composable
 fun AppNavigation() {
     val navController = rememberNavController()
 
-    // the app always starts on the splash screen
-    NavHost(navController = navController, startDestination = Routes.SPLASH) {
-
-        composable(Routes.SPLASH) {
-            SplashScreen(
-                onFinished = {
-                    // popUpTo removes the splash from the back stack
-                    // so the back button does not return to it
-                    navController.navigate(Routes.HOME) {
-                        popUpTo(Routes.SPLASH) { inclusive = true }
-                    }
-                }
-            )
-        }
+    NavHost(navController = navController, startDestination = Routes.HOME) {
 
         composable(Routes.HOME) {
             HomeScreen(
