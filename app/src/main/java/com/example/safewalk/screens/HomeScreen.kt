@@ -1,29 +1,13 @@
 package com.example.safewalk.screens
 
 import android.content.res.Configuration
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -31,11 +15,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.safewalk.utils.hasLocationPermission
+import com.example.safewalk.data.AppDatabase
 
 @Composable
 fun HomeScreen(
-    onStartWalk: () -> Unit,
+    onStartWalk: (String, Int, List<Int>) -> Unit,
     onOpenContacts: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -43,6 +27,14 @@ fun HomeScreen(
 
     // true when the phone is turned sideways
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    // get the contacts from the database
+    val dao = remember { AppDatabase.getDatabase(context).contactDao() }
+    val contactsFlow = remember { dao.getAllContacts() }
+    val contacts by contactsFlow.collectAsState(initial = emptyList())
+
+    // only the contacts with the tick are used for the walk
+    val chosenContacts = contacts.filter { it.includeInWalk }
 
     // rememberSaveable keeps the values when the phone is rotated
     var destination by rememberSaveable { mutableStateOf("") }
@@ -59,8 +51,18 @@ fun HomeScreen(
             errorMessage = "That destination is too long. Please use 100 letters or less."
         } else {
             errorMessage = ""
-            onStartWalk()
+            // only the ids of the chosen contacts are sent, not the names or numbers
+            val chosenIds = chosenContacts.map { it.id }
+            onStartWalk(cleanDestination, etaMinutes, chosenIds)
         }
+    }
+
+    val contactText = if (chosenContacts.isEmpty()) {
+        "No contacts are chosen for the walk yet. Open Contacts to choose who gets the alert."
+    } else if (chosenContacts.size == 1) {
+        "1 contact is chosen for this walk."
+    } else {
+        "${chosenContacts.size} contacts are chosen for this walk."
     }
 
     Column(
@@ -105,7 +107,11 @@ fun HomeScreen(
             RecentWalksCard()
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Text(text = contactText, fontSize = 13.sp)
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -118,16 +124,6 @@ fun HomeScreen(
                 Text("History and Settings")
             }
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // only checks the permission, the app does not ask for it yet
-        val permissionText = if (hasLocationPermission(context)) {
-            "Location permission is given."
-        } else {
-            "Location permission is not given yet. The app will ask for it in Sprint 3."
-        }
-        Text(text = permissionText, fontSize = 12.sp)
     }
 }
 
@@ -210,7 +206,7 @@ fun RecentWalksCard() {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(text = "Recent walks", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
-            Text(text = "No walks yet. Your last walks will show here after Sprint 3.")
+            Text(text = "No walks yet.")
         }
     }
 }
