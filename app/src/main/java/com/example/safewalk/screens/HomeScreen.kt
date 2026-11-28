@@ -1,6 +1,10 @@
 package com.example.safewalk.screens
 
+import android.Manifest
 import android.content.res.Configuration
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -16,6 +20,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.safewalk.data.AppDatabase
+import com.example.safewalk.data.Walk
+import com.example.safewalk.utils.formatTime
+import com.example.safewalk.utils.hasLocationPermission
 
 @Composable
 fun HomeScreen(
@@ -28,18 +35,58 @@ fun HomeScreen(
     // true when the phone is turned sideways
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    // get the contacts from the database
-    val dao = remember { AppDatabase.getDatabase(context).contactDao() }
-    val contactsFlow = remember { dao.getAllContacts() }
+    // get the contacts and the recent walks from the database
+    val database = remember { AppDatabase.getDatabase(context) }
+    val contactsFlow = remember { database.contactDao().getAllContacts() }
     val contacts by contactsFlow.collectAsState(initial = emptyList())
+    val recentFlow = remember { database.walkDao().getRecentWalks() }
+    val recentWalks by recentFlow.collectAsState(initial = emptyList())
 
-    // only the contacts with the tick are used for the walk
     val chosenContacts = contacts.filter { it.includeInWalk }
 
     // rememberSaveable keeps the values when the phone is rotated
     var destination by rememberSaveable { mutableStateOf("") }
     var etaMinutes by rememberSaveable { mutableStateOf(30) }
     var errorMessage by rememberSaveable { mutableStateOf("") }
+    var showPermissionDialog by rememberSaveable { mutableStateOf(false) }
+    var permissionMessage by rememberSaveable { mutableStateOf("") }
+
+    // the permissions that will be asked
+    // notifications only need to be asked on Android 13 and newer
+    val permissionsToAsk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.POST_NOTIFICATIONS
+        )
+    } else {
+        arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+    }
+
+    // this opens the Active Walk screen
+    // only the ids of the chosen contacts are sent, not the names or numbers
+    fun openActiveWalk() {
+        val chosenIds = chosenContacts.map { it.id }
+        onStartWalk(destination.trim(), etaMinutes, chosenIds)
+    }
+
+    // this shows the Android permission question and waits for the answer
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val fineGiven = results[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        val coarseGiven = results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+
+        if (fineGiven || coarseGiven) {
+            permissionMessage = ""
+            openActiveWalk()
+        } else {
+            permissionMessage = "Location permission is needed to follow the walk. Please allow it and try again."
+        }
+    }
 
     // this runs when the user presses Start Walk
     fun checkAndStart() {
@@ -51,10 +98,41 @@ fun HomeScreen(
             errorMessage = "That destination is too long. Please use 100 letters or less."
         } else {
             errorMessage = ""
-            // only the ids of the chosen contacts are sent, not the names or numbers
-            val chosenIds = chosenContacts.map { it.id }
-            onStartWalk(cleanDestination, etaMinutes, chosenIds)
+            if (hasLocationPermission(context)) {
+                openActiveWalk()
+            } else {
+                // first explain, then ask
+                showPermissionDialog = true
+            }
         }
+    }
+
+    // the explanation that is shown before Android asks for the permission
+    if (showPermissionDialog) {
+        AlertDialog(
+            onDismissRequest = { showPermissionDialog = false },
+            title = { Text("Why SafeWalk needs your location") },
+            text = {
+                Text(
+                    "SafeWalk needs your location to show the map and to follow your walk. " +
+                            "The location is used only while a walk is active and at no other time. " +
+                            "You can say no and still use the other parts of the app."
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showPermissionDialog = false
+                    permissionLauncher.launch(permissionsToAsk)
+                }) {
+                    Text("Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPermissionDialog = false }) {
+                    Text("Not now")
+                }
+            }
+        )
     }
 
     val contactText = if (chosenContacts.isEmpty()) {
@@ -91,7 +169,7 @@ fun HomeScreen(
                 }
                 Spacer(modifier = Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    RecentWalksCard()
+                    RecentWalksCard(walks = recentWalks)
                 }
             }
         } else {
@@ -104,7 +182,17 @@ fun HomeScreen(
                 onStartClick = { checkAndStart() }
             )
             Spacer(modifier = Modifier.height(16.dp))
-            RecentWalksCard()
+            RecentWalksCard(walks = recentWalks)
+        }
+
+        // shows when the permission was refused
+        if (permissionMessage.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = permissionMessage,
+                color = MaterialTheme.colorScheme.error,
+                fontSize = 13.sp
+            )
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -200,13 +288,23 @@ fun WalkForm(
     }
 }
 
+// shows the last 3 walks, or a message when there are none
 @Composable
-fun RecentWalksCard() {
+fun RecentWalksCard(walks: List<Walk>) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(text = "Recent walks", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
-            Text(text = "No walks yet.")
+
+            if (walks.isEmpty()) {
+                Text(text = "No walks yet.")
+            } else {
+                for (walk in walks) {
+                    Text(text = walk.destination, fontWeight = FontWeight.Bold)
+                    Text(text = formatTime(walk.startTime) + ", " + walk.result, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
         }
     }
 }
